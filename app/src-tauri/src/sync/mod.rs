@@ -38,6 +38,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Instant;
 
+use crate::ids::{DECK_PREFIX, WORKSPACE_PREFIX, is_canonical_id};
+
 use serde::{Deserialize, Serialize};
 
 /// A deck as the Decks folder has it: the two files that are saved, and the id in `deck.md`.
@@ -202,6 +204,10 @@ pub struct State {
     /// Where the cloud's changes were read up to. None: nothing synced yet.
     pub cursor: Option<u64>,
     pub decks: BTreeMap<String, Base>,
+    /// Decks the cloud refused with a 400, each with the hash of the files it refused: not asked
+    /// about again until the files change, so a refusal is never retried every round.
+    #[serde(default)]
+    pub refused: BTreeMap<String, String>,
 }
 
 pub fn hash_of(deck_md: &str, sessions_json: &str) -> String {
@@ -238,6 +244,21 @@ impl<C: Cloud, L: Library> Sync<C, L> {
         Sync { cloud, library }
     }
 
+    /// The library's scan without the decks that only live here: an id the cloud would refuse
+    /// (the built-in examples') is never uploaded, compared, or taken for a trashed deck.
+    fn scan(&self) -> Result<Scan, CloudError> {
+        let mut scan = self.library.scan().map_err(CloudError::Unreachable)?;
+        scan.decks.retain(|d| is_syncable_id(&d.id));
+        Ok(scan)
+    }
+
+    /// Remembers a 400 for `deck`, so the next round leaves it be until it is edited.
+    fn note_refused(state: &mut State, deck: &LocalDeck, error: &CloudError) {
+        if matches!(error, CloudError::Refused(400)) {
+            state.refused.insert(deck.id.clone(), deck.hash());
+        }
+    }
+
     /// Saves one deck to the cloud, based on the revision `state` last agreed (a new deck: 0).
     pub fn push(&self, state: &State, deck: &LocalDeck) -> Result<Pushed, CloudError> {
         self.push_over(deck, state.decks.get(&deck.id).map_or(0, |b| b.revision))
@@ -260,13 +281,17 @@ impl<C: Cloud, L: Library> Sync<C, L> {
             decks: local_decks,
             unsyncable,
             ..
-        } = self.library.scan().map_err(CloudError::Unreachable)?;
+        } = self.scan()?;
         let in_cloud: BTreeSet<&str> = listing.decks.iter().map(|r| r.id.as_str()).collect();
         let mut report = FirstSync {
             failed: unsyncable.len(),
             ..FirstSync::default()
         };
         for deck in &local_decks {
+            if state.refused.get(&deck.id) == Some(&deck.hash()) {
+                report.failed += 1;
+                continue;
+            }
             if !in_cloud.contains(deck.id.as_str()) {
                 match self.push(state, deck) {
                     Ok(Pushed::Saved { revision }) => {
@@ -284,6 +309,7 @@ impl<C: Cloud, L: Library> Sync<C, L> {
                     Err(CloudError::SignedOut) => return Err(CloudError::SignedOut),
                     Err(e) => {
                         log::warn!("sync.deck_failed step=upload id={} error={e}", deck.id);
+                        Self::note_refused(state, deck, &e);
                         report.failed += 1;
                     }
                 }
@@ -301,6 +327,7 @@ impl<C: Cloud, L: Library> Sync<C, L> {
                 Err(CloudError::SignedOut) => return Err(CloudError::SignedOut),
                 Err(e) => {
                     log::warn!("sync.deck_failed step=compare id={} error={e}", deck.id);
+                    Self::note_refused(state, deck, &e);
                     report.failed += 1;
                 }
             }
@@ -346,7 +373,7 @@ impl<C: Cloud, L: Library> Sync<C, L> {
             return self.start_over(state);
         }
         let mut round = Round::default();
-        let scan = self.library.scan().map_err(CloudError::Unreachable)?;
+        let scan = self.scan()?;
         let mut all_read = true;
         for change in &changes.items {
             match self.pull_one(state, &scan, change) {
@@ -366,7 +393,7 @@ impl<C: Cloud, L: Library> Sync<C, L> {
         if all_read {
             state.cursor = Some(changes.cursor);
         }
-        let scan = self.library.scan().map_err(CloudError::Unreachable)?;
+        let scan = self.scan()?;
         self.delete_trashed(state, &scan, &mut round)?;
         for deck in &scan.decks {
             match self.push_if_changed(state, deck, &mut round) {
@@ -573,6 +600,23 @@ impl<C: Cloud, L: Library> Sync<C, L> {
         round: &mut Round,
     ) -> Result<bool, CloudError> {
         let hash = deck.hash();
+        if state.refused.get(&deck.id) == Some(&hash) {
+            return Ok(false);
+        }
+        let result = self.push_checked(state, deck, round, hash);
+        if let Err(e) = &result {
+            Self::note_refused(state, deck, e);
+        }
+        result
+    }
+
+    fn push_checked(
+        &self,
+        state: &mut State,
+        deck: &LocalDeck,
+        round: &mut Round,
+        hash: String,
+    ) -> Result<bool, CloudError> {
         match state.decks.get(&deck.id) {
             Some(base) if base.hash == hash => return Ok(false),
             Some(_) => {}
@@ -693,6 +737,12 @@ fn conflict_copy(theirs: &RemoteDeck) -> Option<(String, RemoteDeck)> {
 
 /// Workspaces go through the rounds as decks do (slice 8): an id starting `w_` is a workspace,
 /// whose `workspace.json` text is `LocalDeck::deck_md` and whose `sessions_json` is empty.
+/// Whether the cloud takes this id: an id of the shape this app makes (`d_` or `w_` and eight
+/// characters). The built-in examples have shorter ones and stay on this computer.
+fn is_syncable_id(id: &str) -> bool {
+    is_canonical_id(DECK_PREFIX, id) || is_canonical_id(WORKSPACE_PREFIX, id)
+}
+
 fn is_workspace(id: &str) -> bool {
     id.starts_with(crate::ids::WORKSPACE_PREFIX)
 }

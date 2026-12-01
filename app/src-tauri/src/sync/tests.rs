@@ -20,6 +20,8 @@ struct CloudState {
     tombstones: BTreeMap<String, u64>,
     /// Ids whose DELETE answers 401 (a deleted account's token).
     refuse_delete: Vec<String>,
+    /// Ids the server answers 400 for, on every request, as it does for an id of the wrong shape.
+    reject_id: Vec<String>,
 }
 
 /// A fake server: what the real API does for one account, without the network.
@@ -102,11 +104,17 @@ impl Cloud for FakeCloud {
     fn get(&self, id: &str) -> Result<Option<RemoteDeck>, CloudError> {
         let s = &mut *self.0.lock().unwrap();
         s.requests.push(format!("get {id}"));
+        if s.reject_id.iter().any(|r| r == id) {
+            return Err(CloudError::Refused(400));
+        }
         Ok(s.decks.get(id).cloned())
     }
     fn put(&self, deck: &LocalDeck, base: u64) -> Result<u64, CloudError> {
         let s = &mut *self.0.lock().unwrap();
         s.requests.push(format!("put {}", deck.id));
+        if s.reject_id.contains(&deck.id) {
+            return Err(CloudError::Refused(400));
+        }
         if s.unreachable {
             return Err(CloudError::Unreachable("offline".into()));
         }
@@ -1928,4 +1936,51 @@ mod workspace_folder {
         let _ = fs::remove_dir_all(decks);
         let _ = fs::remove_dir_all(workspaces);
     }
+}
+
+/// The built-in example decks carry ids the cloud refuses (400: not 8 characters). They are on
+/// this computer only: no round asks the cloud about them (oversayapp/web-api#28).
+#[test]
+fn example_decks_are_never_requested_from_the_cloud() {
+    let examples = ["d_exsemin", "d_exconf", "d_exwelcome"];
+    let mut decks = five();
+    decks.extend(examples.iter().map(|id| deck(id, "Example")));
+    let library = FakeLibrary::with(decks);
+    let cloud = FakeCloud::default();
+    cloud.0.lock().unwrap().reject_id = examples.iter().map(|s| s.to_string()).collect();
+    let mut state = State::default();
+    let report = sync(&cloud, &library).first_sync(&mut state).unwrap();
+    assert_eq!((report.uploaded, report.failed), (5, 0));
+    for _ in 0..3 {
+        let round = sync(&cloud, &library).sync_once(&mut state).unwrap();
+        assert_eq!(round.failed, 0);
+    }
+    assert!(cloud.requests().iter().all(|r| !r.contains("d_ex")));
+    // Nor is one read as trashed.
+    assert!(library.trashed().is_empty());
+}
+
+/// A deck the cloud answers 400 for is asked once, not again every round while it is unchanged;
+/// an edit asks again.
+#[test]
+fn a_refused_deck_is_not_asked_again_until_it_changes() {
+    let library = FakeLibrary::with(vec![deck("d_aaaaaaa1", "Fine"), deck("d_badbad01", "Bad")]);
+    let cloud = FakeCloud::default();
+    cloud.0.lock().unwrap().reject_id = vec!["d_badbad01".into()];
+    let mut state = State::default();
+    sync(&cloud, &library).first_sync(&mut state).unwrap();
+    let asked = |c: &FakeCloud| {
+        c.requests()
+            .iter()
+            .filter(|r| r.ends_with("d_badbad01"))
+            .count()
+    };
+    let before = asked(&cloud);
+    for _ in 0..3 {
+        sync(&cloud, &library).sync_once(&mut state).unwrap();
+    }
+    assert_eq!(asked(&cloud), before);
+    library.edit("d_badbad01", "---\nid: d_badbad01\ntitle: Edited\n---\n");
+    sync(&cloud, &library).sync_once(&mut state).unwrap();
+    assert!(asked(&cloud) > before);
 }
