@@ -40,9 +40,9 @@ vi.mock('./store', () => ({
   decks: m.decks,
   loadDecks: async () => m.decks.set([
     { id: 'd_exinterv', path: '/Decks/Interview/deck.md' },
-    { id: 'd_exsemin', path: '/Decks/Bees/deck.md' },
-    { id: 'd_exconf', path: '/Decks/Notes/deck.md' },
-    { id: 'd_exwelcome', path: '/Decks/Welcome/deck.md' },
+    { id: 'd_exsemin1', path: '/Decks/Bees/deck.md' },
+    { id: 'd_exconf01', path: '/Decks/Notes/deck.md' },
+    { id: 'd_exwelcom', path: '/Decks/Welcome/deck.md' },
   ]),
 }))
 
@@ -73,9 +73,9 @@ describe('the example decks on the first run', () => {
     await installExampleDecksOnFirstRun()
     expect(m.seedOpened).toHaveBeenCalledTimes(1)
     expect(m.seedOpened).toHaveBeenCalledWith([
-      { path: '/Decks/Welcome/deck.md', id: 'd_exwelcome' },
-      { path: '/Decks/Notes/deck.md', id: 'd_exconf' },
-      { path: '/Decks/Bees/deck.md', id: 'd_exsemin' },
+      { path: '/Decks/Welcome/deck.md', id: 'd_exwelcom' },
+      { path: '/Decks/Notes/deck.md', id: 'd_exconf01' },
+      { path: '/Decks/Bees/deck.md', id: 'd_exsemin1' },
     ])
   })
 
