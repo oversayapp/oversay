@@ -13,7 +13,7 @@ import { decks, loadDecks } from './store'
 export const EXAMPLE_PINNED_ID = 'd_exinterv'
 
 /** The examples that start in Recent on the first run, Welcome first (the newest): all but the pinned interview deck. */
-export const EXAMPLE_RECENT_IDS = ['d_exwelcome', 'd_exconf', 'd_exsemin']
+export const EXAMPLE_RECENT_IDS = ['d_exwelcom', 'd_exconf01', 'd_exsemin1']
 
 /** The example decks Decks doesn't have, by name. */
 export const missingExampleDecks = (): Promise<string[]> => invoke<string[]>('missing_example_decks')

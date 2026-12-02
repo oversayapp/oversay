@@ -40,13 +40,13 @@ const WORKSPACES: [(&str, &str, &str, &[&str]); 2] = [
         "Oversay talk",
         "Talks",
         "The Oversay conference talk, and the welcome deck that shows what it does.",
-        &["d_exconf", "d_exwelcome"],
+        &["d_exconf01", "d_exwelcom"],
     ),
     (
         "Biology seminar",
         "Study",
         "This term's seminar on bees: the talk, and notes for the questions.",
-        &["d_exsemin"],
+        &["d_exsemin1"],
     ),
 ];
 
@@ -152,6 +152,30 @@ mod tests {
         assert_eq!(WORKSPACES[0].3.len(), 2);
     }
 
+    /// The cloud takes only `d_` and 8 of a-z0-9 (400 otherwise), and the examples sync like any
+    /// deck, so a hand-written id that is not that shape would be refused on every round.
+    #[test]
+    fn every_example_deck_id_is_one_the_cloud_accepts() {
+        for (name, text) in EXAMPLES {
+            let id = text
+                .lines()
+                .find_map(|l| l.strip_prefix("id: "))
+                .unwrap_or_else(|| panic!("{name} has no id"));
+            assert!(
+                crate::ids::is_canonical_id(crate::ids::DECK_PREFIX, id),
+                "{name}: {id}"
+            );
+        }
+        for (name, _, _, ids) in WORKSPACES {
+            for id in ids {
+                assert!(
+                    crate::ids::is_canonical_id(crate::ids::DECK_PREFIX, id),
+                    "{name}: {id}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_example_workspaces_are_made_once_with_their_decks() {
         let dir = temp_dir("workspaces");
@@ -159,7 +183,7 @@ mod tests {
         assert_eq!(install_workspaces_in(&dir).unwrap(), 0);
         let text = fs::read_to_string(dir.join("Oversay talk").join("workspace.json")).unwrap();
         assert!(
-            text.contains("d_exconf") && text.contains("d_exwelcome"),
+            text.contains("d_exconf01") && text.contains("d_exwelcom"),
             "{text}"
         );
         assert!(text.contains("Talks"), "{text}");
@@ -175,7 +199,7 @@ mod tests {
         assert!(made.contains(&intro));
         let text = fs::read_to_string(&intro).unwrap();
         assert!(
-            text.starts_with("---\nid: d_exwelcome\naudience: Anyone trying Oversay\n"),
+            text.starts_with("---\nid: d_exwelcom\naudience: Anyone trying Oversay\n"),
             "{text}"
         );
         assert!(text.contains("\ntitle: Welcome to Oversay\n"), "{text}");

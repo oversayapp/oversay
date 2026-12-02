@@ -48,7 +48,7 @@ pub fn is_valid_id(prefix: &str, id: &str) -> bool {
 
 /// Whether `id` is an id as this app makes them: `prefix` and exactly `BODY_LENGTH` characters of
 /// the alphabet. The cloud accepts no other shape (it answers 400), so a deck with another one,
-/// such as the built-in examples' `d_exconf`, stays on this computer.
+/// such as a hand-written one, stays on this computer.
 pub fn is_canonical_id(prefix: &str, id: &str) -> bool {
     is_valid_id(prefix, id) && id.len() == prefix.len() + BODY_LENGTH
 }
