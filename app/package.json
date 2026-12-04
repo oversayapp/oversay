@@ -42,6 +42,6 @@
     "ajv": "^8.20.0"
   },
   "overrides": {
-    "minimatch": "^11.0.5"
+    "minimatch": "^11.0.10"
   }
 }
